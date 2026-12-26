@@ -1372,7 +1372,7 @@ fn focus_notice(focused: Option<NativeViewId>, noticed: NativeViewId) -> FocusNo
 
 #[cfg(test)]
 mod tests {
-    use super::super::window::{HeldFrameStep, held_frame_step};
+    use super::super::window::{FrameCallbacks, HeldFrameStep, held_frame_step};
     use super::*;
     use gpui::{ScaledPixels, size};
 
@@ -1790,6 +1790,8 @@ mod tests {
         Time,
     }
 
+    const CALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(75);
+
     #[derive(Clone)]
     struct Slide {
         start: std::time::Instant,
@@ -1800,11 +1802,11 @@ mod tests {
         page: i32,
         placed: Option<(u64, i32)>,
         seq: u64,
-        held: Option<i32>,
+        held: Option<(i32, std::time::Instant)>,
         ahead: bool,
-        callback_pending: bool,
-        callbacks: u32,
+        frames: FrameCallbacks<u32>,
         presents: u32,
+        presents_since_callback: u32,
         missed: bool,
     }
 
@@ -1822,9 +1824,9 @@ mod tests {
                 seq: 0,
                 held: None,
                 ahead: false,
-                callback_pending: false,
-                callbacks: 0,
+                frames: FrameCallbacks::default(),
                 presents: 0,
+                presents_since_callback: 0,
                 missed: false,
             }
         }
@@ -1853,19 +1855,22 @@ mod tests {
         fn settle(&mut self) {
             loop {
                 if self.held.is_none() {
-                    let may_draw = !self.callback_pending || self.ahead;
+                    let may_draw = !self.frames.is_waiting() || self.ahead;
                     self.ahead = false;
                     if !may_draw || self.shown == self.target {
                         return;
                     }
-                    self.held = Some(self.target);
+                    self.held = Some((self.target, self.now));
                 }
-                let Some(width) = self.held else { return };
+                let Some((width, drawn_at)) = self.held else {
+                    return;
+                };
                 let pages = self.hold(width);
                 if let Some(until) = pages {
                     assert!(until > self.now && until <= self.now + RESIZE_WAIT_CAP);
                 }
-                if held_frame_step(pages, self.callback_pending, None, self.now)
+                let recovers_at = self.frames.recovers_at(drawn_at, Some(CALLBACK_TIMEOUT));
+                if held_frame_step(pages, self.frames.is_waiting(), recovers_at, self.now)
                     != HeldFrameStep::Present
                 {
                     return;
@@ -1878,10 +1883,14 @@ mod tests {
                 self.wait.presented();
                 self.held = None;
                 self.shown = width;
-                self.callback_pending = true;
                 self.ahead = true;
                 self.presents += 1;
-                assert!(self.presents <= self.callbacks + 1);
+                self.frames.present(self.presents);
+                self.presents_since_callback += 1;
+                assert!(
+                    self.presents_since_callback <= 2,
+                    "a compositor that sends no callback gets one recovery frame, never a stream"
+                );
             }
         }
 
@@ -1895,8 +1904,9 @@ mod tests {
                     }
                 }
                 SlideEvent::Callback => {
-                    if std::mem::take(&mut self.callback_pending) {
-                        self.callbacks += 1;
+                    let newest = self.presents;
+                    if self.frames.done(&newest) {
+                        self.presents_since_callback = 0;
                     }
                 }
                 SlideEvent::Time => self.now += std::time::Duration::from_millis(25),
@@ -1923,6 +1933,12 @@ mod tests {
                 "a page that never commits leaves the window stuck after {:?}",
                 slide.now - slide.start
             );
+            let mut silent = slide.clone();
+            for _ in 0..12 {
+                silent.apply(Moves);
+                silent.apply(PageCommits);
+                silent.apply(Time);
+            }
             if depth < 8 {
                 for event in [Moves, PageCommits, Callback, Time] {
                     let mut next = slide.clone();
