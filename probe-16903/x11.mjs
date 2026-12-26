@@ -29,6 +29,11 @@ const own = browser === "ardia" ? ["--no-onboarding"] : [`--user-data-dir=${join
 const child = spawn(app, [...own, "--ozone-platform=x11", "--password-store=basic", "--mute-audio", "--no-proxy-server", "--disable-background-networking", "--disable-component-update", "--disable-features=MediaRouter", "--no-sandbox"], { env, detached: true, stdio: ["ignore", log, log] });
 const shot = (what) => spawnSync("import", ["-window", "root", join(keep, `${name}-${what}.png`)], { timeout: 10_000 });
 const cpu = () => +spawnSync("bash", ["-c", `ps -o cputimes= -g ${child.pid} | paste -sd+ | bc`], { encoding: "utf8" }).stdout.trim();
+const typing = (command, args, ms) => new Promise((ok, bad) => {
+  const run = { stdout: "", stderr: "" }, p = spawn(command, args), timer = setTimeout(() => p.kill("SIGKILL"), ms);
+  for (const name of ["stdout", "stderr"]) p[name].setEncoding("utf8").on("data", (d) => (run[name] += d));
+  p.on("error", bad).on("close", () => { clearTimeout(timer); ok(run); });
+});
 const result = { name, each: [] };
 try {
   for (let i = 0; i < 400 && !drawn.size; i++) await sleep(100);
@@ -37,7 +42,7 @@ try {
   await sleep(6000);
   other.length = 0;
   const before = [cpu(), Date.now()];
-  const run = spawnSync(join(work, "x11type"), [join(work, `${name}.frames.jsonl`), loops, gap, "900"], { encoding: "utf8", timeout: 120_000 });
+  const run = await typing(join(work, "x11type"), [join(work, `${name}.frames.jsonl`), loops, gap, "900"], 120_000);
   result.each = run.stdout.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
   result.looks = run.stderr.trim();
   result.cpu = +(100 * (cpu() - before[0]) / ((Date.now() - before[1]) / 1000)).toFixed(1);

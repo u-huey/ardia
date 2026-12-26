@@ -1,13 +1,12 @@
 #!/bin/bash
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-export MSYS_NO_PATHCONV=1
 KEEP="$PWD/probe-out" WORK="$PWD/probe-work"
 mkdir -p "$KEEP" "$WORK/ardia"
 say() { echo "RESULT $(date +%T) $*" | tee -a "$KEEP/results.txt"; }
 N=Ardia-0.2.53-windows-x64-setup.exe U=https://github.com/ardia-browser/ardia/releases/download/v0.2.53
-curl -sfL -m 400 -o "$WORK/$N" "$U/$N" && curl -sfL -m 60 -o "$WORK/$N.sha256" "$U/$N.sha256" && [ "$(sha256sum "$WORK/$N" | cut -c1-64)" = "$(grep -oiE '[0-9a-f]{64}' "$WORK/$N.sha256" | tr 'A-F' 'a-f')" ] || { say "wrong or missing installer"; exit 1; }
-"$WORK/$N" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /NOICONS /PORTABLE=1 "/DIR=$(cygpath -w "$WORK/ardia")"
+curl -sfL -m 400 -o "$WORK/$N" "$U/$N" && curl -sfL -m 60 -o "$WORK/$N.sha256" "$U/$N.sha256" && [ "$(sha256sum < "$WORK/$N" | cut -c1-64)" = "$(grep -oiE '[0-9a-f]{64}' "$WORK/$N.sha256" | tr 'A-F' 'a-f')" ] || { say "wrong or missing installer: $(ls -l "$WORK" | tail -3 | tr '\n' ' ')"; exit 1; }
+MSYS_NO_PATHCONV=1 "$WORK/$N" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /NOICONS /PORTABLE=1 "/DIR=$(cygpath -w "$WORK/ardia")"
 A="$(find "$WORK/ardia" -iname 'ardia.exe' | head -1)"
 C="$(find "/c/Program Files/Google/Chrome/Application" "/c/Program Files (x86)/Google/Chrome/Application" -maxdepth 1 -iname chrome.exe 2>/dev/null | head -1)"
 [ -n "$A" ] && [ -n "$C" ] || { say "missing app: ardia '$A' chrome '$C' $(ls "$WORK/ardia" | head -8 | tr '\n' ' ')"; exit 1; }

@@ -28,6 +28,11 @@ const pwsh = (code, timeout = 60_000) => spawnSync("pwsh", ["-NoProfile", "-Comm
 const mine = `Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('${folder}', 'OrdinalIgnoreCase') }`;
 const cpu = () => +pwsh(`(${mine} | Measure-Object -Property CPU -Sum).Sum.ToString([cultureinfo]::InvariantCulture)`).stdout.trim();
 const shot = (what) => pwsh(`Add-Type -AssemblyName System.Drawing,System.Windows.Forms; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$b.Size); $i.Save('${join(keep, `${name}-${what}.png`)}')`);
+const typing = (command, args, ms) => new Promise((ok, bad) => {
+  const run = { stdout: "", stderr: "" }, p = spawn(command, args), timer = setTimeout(() => p.kill("SIGKILL"), ms);
+  for (const name of ["stdout", "stderr"]) p[name].setEncoding("utf8").on("data", (d) => (run[name] += d));
+  p.on("error", bad).on("close", () => { clearTimeout(timer); ok(run); });
+});
 const result = { name, each: [] };
 try {
   for (let i = 0; i < 600 && !drawn.size; i++) await sleep(100);
@@ -36,7 +41,7 @@ try {
   await sleep(6000);
   other.length = 0;
   const before = [cpu(), Date.now()];
-  const run = pwsh(`Add-Type -Path '${resolve("probe-16903/wintype.cs")}' -CompilerOptions '/unsafe'; [Typer]::Run('${folder}', '${join(work, `${name}.frames.jsonl`)}', ${loops}, ${gap}, 900)`, 150_000);
+  const run = await typing("pwsh", ["-NoProfile", "-Command", `Add-Type -Path '${resolve("probe-16903/wintype.cs")}' -CompilerOptions '/unsafe'; [Typer]::Run('${folder}', '${join(work, `${name}.frames.jsonl`)}', ${loops}, ${gap}, 900)`], 150_000);
   result.each = run.stdout.trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
   result.looks = run.stderr.trim().slice(0, 300);
   result.cpu = +(100 * (cpu() - before[0]) / ((Date.now() - before[1]) / 1000)).toFixed(1);
