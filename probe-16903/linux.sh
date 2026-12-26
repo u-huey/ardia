@@ -21,7 +21,7 @@ export DISPLAY=:77
 openbox > "$KEEP/openbox.log" 2>&1 &
 sleep 1
 say "$(. /etc/os-release; echo "$PRETTY_NAME") $(nproc) cores$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2), $(google-chrome --version 2>/dev/null), Ardia 0.2.53, X11 without a real screen or graphics card"
-loop() { timeout 200 node probe-16903/x11.mjs "$@" 2>&1 | tail -2 | while read -r l; do say "$l"; done; }
+loop() { timeout 200 node probe-16903/x11.mjs "$@" 2>&1 | grep -E "right|Error" | head -4 | cut -c1-300 | while read -r l; do say "$l"; done; }
 loop ardia "$A" try-ardia 2
 loop chrome "$C" try-chrome 2
 tail -4 "$KEEP/try-ardia.app.log" | cut -c1-200 | while read -r l; do say "LOG $l"; done

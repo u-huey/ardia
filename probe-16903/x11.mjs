@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { appendFileSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { gpuiSeedSession, readyForGpui } from "../scripts/benchmarks/desktop/gpui-driver.mjs";
+import { gpuiSeedSession } from "../scripts/benchmarks/desktop/gpui-driver.mjs";
 const [browser, app, name, loops = "6", gap = "90"] = process.argv.slice(2);
 const work = resolve("probe-work"), keep = resolve("probe-out"), dir = join(homedir(), `.r${process.pid}`), home = join(dir, "home");
 for (const path of [work, keep, dir, home]) mkdirSync(path, { recursive: true });
@@ -23,11 +23,10 @@ const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config")
 delete env.WAYLAND_DISPLAY;
 if (browser === "ardia") {
   writeFileSync(join(dir, "session.json"), JSON.stringify(gpuiSeedSession(start, { sendDiagnostics: false })));
-  readyForGpui(dir);
   env.ARDIA_DATA_DIR = dir;
 }
 const own = browser === "ardia" ? ["--no-onboarding"] : [`--user-data-dir=${join(dir, "profile")}`, "--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--start-maximized", start];
-const child = spawn(app, [...own, "--ozone-platform=x11", "--password-store=basic", "--mute-audio", "--disable-features=MediaRouter", "--no-sandbox"], { env, detached: true, stdio: ["ignore", log, log] });
+const child = spawn(app, [...own, "--ozone-platform=x11", "--password-store=basic", "--mute-audio", "--no-proxy-server", "--disable-background-networking", "--disable-component-update", "--disable-features=MediaRouter", "--no-sandbox"], { env, detached: true, stdio: ["ignore", log, log] });
 const shot = (what) => spawnSync("import", ["-window", "root", join(keep, `${name}-${what}.png`)], { timeout: 10_000 });
 const cpu = () => +spawnSync("bash", ["-c", `ps -o cputimes= -g ${child.pid} | paste -sd+ | bc`], { encoding: "utf8" }).stdout.trim();
 const result = { name, each: [] };
