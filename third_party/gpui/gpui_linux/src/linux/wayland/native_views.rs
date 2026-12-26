@@ -1851,6 +1851,7 @@ mod tests {
                 ResizeStep::Place(seq, until) => {
                     self.seq = seq;
                     self.placed = Some((seq, width));
+                    self.missed = false;
                     Some(until)
                 }
             }
