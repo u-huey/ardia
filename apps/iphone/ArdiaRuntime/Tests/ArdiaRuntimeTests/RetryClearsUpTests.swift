@@ -69,7 +69,7 @@ private final class FileServer {
   }
 }
 
-@Suite("Retrying a download leaves nothing behind", .timeLimit(.minutes(2)))
+@Suite("Retrying a download leaves nothing behind", .loadsPages, .timeLimit(.minutes(2)))
 struct RetryClearsUpTests {
   enum Place: Sendable { case normal, incognito, onlyIncognitoTab }
   enum Answer: CaseIterable, Sendable { case download, cancel, pageCrashes, showsAPage }
