@@ -1,0 +1,86 @@
+diff --git a/third_party/gpui/gpui_macos/src/window/native_views.rs b/third_party/gpui/gpui_macos/src/window/native_views.rs
+index 33fdb3c3438..27a706d1854 100644
+--- a/third_party/gpui/gpui_macos/src/window/native_views.rs
++++ b/third_party/gpui/gpui_macos/src/window/native_views.rs
+@@ -269,6 +269,27 @@ fn layer_is_top_down(view: &NSView) -> bool {
+     }
+ }
+ 
++fn show_sublayer_changes_at_once(view: &NSView) {
++    let layer: Option<Retained<AnyObject>> = unsafe { msg_send![view, layer] };
++    let Some(layer) = layer else {
++        return;
++    };
++    unsafe {
++        let delegate: *mut AnyObject = msg_send![&*layer, delegate];
++        let actions: *mut AnyObject = msg_send![&*layer, actions];
++        if !delegate.is_null() || !actions.is_null() {
++            return;
++        }
++        let nothing: Retained<AnyObject> = msg_send![class!(NSNull), null];
++        let actions: Retained<AnyObject> = msg_send![
++            class!(NSDictionary),
++            dictionaryWithObject: &*nothing,
++            forKey: objc2_foundation::ns_string!("sublayers")
++        ];
++        let _: () = msg_send![&*layer, setActions: &*actions];
++    }
++}
++
+ fn clear_view_warp(view: &NSView) {
+     let layer: *mut AnyObject = unsafe { msg_send![view, layer] };
+     let container = unsafe { view.superview() };
+@@ -1009,6 +1030,7 @@ fn register_attachment(
+     warming: bool,
+ ) -> Box<dyn Any> {
+     clear_view_warp(&view);
++    show_sublayer_changes_at_once(&view);
+     let attached = AttachedView {
+         id,
+         view,
+@@ -5248,6 +5270,45 @@ mod tests {
+         page.setFrame(to_rect(placement.view));
+     }
+ 
++    #[test]
++    fn a_hosted_page_swaps_its_renderer_without_a_crossfade() {
++        unsafe {
++            let hosted = || {
++                let page: Retained<NSView> = msg_send![class!(NSView), new];
++                let layer: Retained<AnyObject> = msg_send![class!(CALayer), layer];
++                let _: () = msg_send![&*page, setLayer: &*layer];
++                page.setWantsLayer(true);
++                let content: Retained<NSView> = msg_send![class!(NSView), new];
++                content.setWantsLayer(true);
++                content.addSubview(&page);
++                let old: Retained<NSView> = msg_send![class!(NSView), new];
++                page.addSubview(&old);
++                let _: () = msg_send![class!(CATransaction), flush];
++                let _: () = msg_send![&*layer, removeAllAnimations];
++                (content, page, layer, old)
++            };
++            let animated = |layer: &AnyObject| {
++                let keys: Option<Retained<AnyObject>> = msg_send![layer, animationKeys];
++                keys.is_some_and(|keys| {
++                    let count: usize = msg_send![&*keys, count];
++                    count > 0
++                })
++            };
++
++            let (_content, _page, layer, old) = hosted();
++            old.removeFromSuperview();
++            assert!(animated(&layer), "Core Animation crossfades on its own");
++
++            let (_content, page, layer, old) = hosted();
++            show_sublayer_changes_at_once(&page);
++            old.removeFromSuperview();
++            assert!(!animated(&layer));
++            let new: Retained<NSView> = msg_send![class!(NSView), new];
++            page.addSubview(&new);
++            assert!(!animated(&layer));
++        }
++    }
++
+     #[test]
+     fn a_transformed_container_scales_and_fades_its_view_and_resets_exactly() {
+         unsafe {

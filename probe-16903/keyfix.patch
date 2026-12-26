@@ -1,0 +1,205 @@
+diff --git a/third_party/gpui/gpui_macos/src/display_link.rs b/third_party/gpui/gpui_macos/src/display_link.rs
+index cc769a16350..1f3b4a7cde6 100644
+--- a/third_party/gpui/gpui_macos/src/display_link.rs
++++ b/third_party/gpui/gpui_macos/src/display_link.rs
+@@ -460,6 +460,27 @@ impl MetalFrames {
+         &self,
+         renderer: &mut crate::renderer::Renderer,
+         refresh_interval: f64,
++    ) -> bool {
++        self.enter_mode(
++            renderer,
++            refresh_interval,
++            GesturePresenter::enter_for_material_motion,
++        )
++    }
++
++    pub fn enter_key_mode(
++        &self,
++        renderer: &mut crate::renderer::Renderer,
++        refresh_interval: f64,
++    ) -> bool {
++        self.enter_mode(renderer, refresh_interval, GesturePresenter::enter_for_key)
++    }
++
++    fn enter_mode(
++        &self,
++        renderer: &mut crate::renderer::Renderer,
++        refresh_interval: f64,
++        enter: impl FnOnce(&mut GesturePresenter, f64) -> GestureTransition,
+     ) -> bool {
+         let Some(gesture) = &self.gesture else {
+             return false;
+@@ -467,10 +488,7 @@ impl MetalFrames {
+         if self.is_attached() && gesture.presenter.borrow().is_active() {
+             gesture.presenter.borrow_mut().abandon();
+         }
+-        let transition = gesture
+-            .presenter
+-            .borrow_mut()
+-            .enter_for_material_motion(host_time_seconds());
++        let transition = enter(&mut gesture.presenter.borrow_mut(), host_time_seconds());
+         if transition == GestureTransition::Enter {
+             self.enter_gesture_mode(renderer, refresh_interval);
+             true
+diff --git a/third_party/gpui/gpui_macos/src/display_link/gesture_mode.rs b/third_party/gpui/gpui_macos/src/display_link/gesture_mode.rs
+index cb44ddacb2e..66f01190ccd 100644
+--- a/third_party/gpui/gpui_macos/src/display_link/gesture_mode.rs
++++ b/third_party/gpui/gpui_macos/src/display_link/gesture_mode.rs
+@@ -221,8 +221,12 @@ impl GesturePresenter {
+ 
+     pub fn enter_for_material_motion(&mut self, now: f64) -> GestureTransition {
+         self.last_material_motion = Some(now);
++        self.enter_for_key(now)
++    }
++
++    pub fn enter_for_key(&mut self, now: f64) -> GestureTransition {
+         if self.active {
+-            self.note_material_motion(now);
++            self.continue_motion(now);
+             return GestureTransition::Stay;
+         }
+         self.active = true;
+@@ -579,6 +583,57 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_key_draws_at_once_in_every_order_and_always_gives_the_display_link_back() {
++        const EVENTS: u32 = 6;
++        const STEPS: u32 = 7;
++        for sequence in 0..EVENTS.pow(STEPS) {
++            let events = (0..STEPS)
++                .map(|step| sequence / EVENTS.pow(step) % EVENTS)
++                .collect::<Vec<_>>();
++            let mut presenter = GesturePresenter::deferring_to_material_motion();
++            let (mut now, mut moved_materials) = (1., false);
++            let mut presented: Option<f64> = None;
++            for event in &events {
++                match event {
++                    0 => {
++                        presenter.enter_for_key(now);
++                        assert!(presenter.is_active(), "{events:?}");
++                    }
++                    1 => {
++                        moved_materials = true;
++                        presenter.enter_for_material_motion(now);
++                    }
++                    2 => {
++                        let entered = presenter.after_event(now, GesturePhase::Moving, true);
++                        assert!(
++                            moved_materials || entered == GestureTransition::Stay,
++                            "{events:?} let a key change how a scroll presents"
++                        );
++                    }
++                    3 => {
++                        presenter.after_event(now, GesturePhase::Finished, false);
++                    }
++                    4 => {
++                        now += REFRESH / 2.;
++                        presenter.tick(now);
++                    }
++                    _ if presenter.may_present(now, REFRESH) => {
++                        assert!(
++                            presented.is_none_or(|last| now - last > REFRESH - 2. * REFRESH_SLACK),
++                            "{events:?} presented twice in one refresh"
++                        );
++                        presented = Some(now);
++                        presenter.presented(now, now);
++                    }
++                    _ => {}
++                }
++            }
++            presenter.tick(now + IDLE_TIMEOUT + REFRESH);
++            assert!(!presenter.is_active(), "{events:?} kept the display link");
++        }
++    }
++
+     #[test]
+     fn programmatic_material_motion_enters_and_exits_after_grace() {
+         let mut presenter = GesturePresenter::default();
+diff --git a/third_party/gpui/gpui_macos/src/window.rs b/third_party/gpui/gpui_macos/src/window.rs
+index 971313c6aa6..925864f199d 100644
+--- a/third_party/gpui/gpui_macos/src/window.rs
++++ b/third_party/gpui/gpui_macos/src/window.rs
+@@ -792,6 +792,7 @@ pub(crate) struct MacWindowState {
+     appearance_changed_callback: Option<Box<dyn FnMut()>>,
+     input_handler: Option<PlatformInputHandler>,
+     last_key_equivalent: Option<SeenKeyEquivalent>,
++    frame_wakes: u64,
+     last_left_mouse_down_event: Option<Retained<AnyObject>>,
+     pub(crate) handed_window_move: Option<crate::fast::composition::HandedWindowMove>,
+     pub(crate) window_move_serial: u64,
+@@ -1783,6 +1784,7 @@ fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
+         return;
+     }
+     lock.note_frame_activity();
++    lock.frame_wakes = lock.frame_wakes.wrapping_add(1);
+     let state = &mut *lock;
+     match &mut state.frame_source {
+         FrameSource::Metal(frames) => {
+@@ -2040,6 +2042,7 @@ impl MacWindow {
+                 appearance_changed_callback: None,
+                 input_handler: None,
+                 last_key_equivalent: None,
++                frame_wakes: 0,
+                 last_left_mouse_down_event: None,
+                 handed_window_move: None,
+                 window_move_serial: 0,
+@@ -5249,6 +5252,21 @@ extern "C" fn handle_key_event(
+     this: &AnyObject,
+     native_event: *mut AnyObject,
+     key_equivalent: bool,
++) -> Bool {
++    let window_state = unsafe { get_window_state(this) };
++    let wakes = window_state.lock().frame_wakes;
++    let handled = dispatch_key_event(this, native_event, key_equivalent);
++    let asked_for_a_frame = window_state.lock().frame_wakes != wakes;
++    if asked_for_a_frame {
++        gesture_present::present_key(&window_state);
++    }
++    handled
++}
++
++fn dispatch_key_event(
++    this: &AnyObject,
++    native_event: *mut AnyObject,
++    key_equivalent: bool,
+ ) -> Bool {
+     let window_state = unsafe { get_window_state(this) };
+     let mut lock = window_state.as_ref().lock();
+diff --git a/third_party/gpui/gpui_macos/src/window/gesture_present.rs b/third_party/gpui/gpui_macos/src/window/gesture_present.rs
+index 4c5c248538f..f968111325b 100644
+--- a/third_party/gpui/gpui_macos/src/window/gesture_present.rs
++++ b/third_party/gpui/gpui_macos/src/window/gesture_present.rs
+@@ -124,6 +124,30 @@ pub(super) fn present_if_due(
+     schedule_tick(window_state, metal_frames);
+ }
+ 
++pub(super) fn present_key(window_state: &Rc<Mutex<MacWindowState>>) {
++    let mut lock = window_state.lock();
++    let Some(frames) = metal_frames(&lock).filter(|frames| frames.supports_gesture_present())
++    else {
++        return;
++    };
++    if lock.closed.load(Ordering::Acquire)
++        || lock.in_frame_callback
++        || lock.in_commit_frame
++        || lock.keeps_drawables_parked()
++        || !(frames.is_attached() || frames.is_in_gesture_mode())
++    {
++        return;
++    }
++    if frames.is_attached() {
++        lock.stop_display_link();
++    }
++    let interval = refresh_interval(&lock);
++    frames.enter_key_mode(&mut lock.renderer, interval);
++    drop(lock);
++    frames.mark_gesture_wanted();
++    present_if_due(window_state, &frames);
++}
++
+ pub(super) fn schedule_immediate(
+     window_state: &Rc<Mutex<MacWindowState>>,
+     metal_frames: &Rc<MetalFrames>,
