@@ -64,7 +64,7 @@ impl PageSlots {
             if window.shades_foreign_windows() {
                 window.set_foreign_window_shades(page_shades(&measured));
             }
-            host.page_slots(id, measured.frames, holes);
+            super::page_cuts::send(&host, id, measured.frames, holes, window);
         });
         Some(slots)
     }

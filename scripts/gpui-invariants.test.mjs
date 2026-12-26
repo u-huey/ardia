@@ -7610,3 +7610,11 @@ test("Linux and Windows tell the window which page the pointer is over (#17098)"
   const handle = production(read("crates/ardia-ui/src/content/pane_handle.rs"));
   assert.match(handle, /NativeViewPointerEvent/, "a page there takes the mouse moves itself, so a hover watch that only hears MouseMoveEvent never fires over it");
 });
+
+test("a page is cut for an overlay only after the frame that draws the overlay (#17280)", () => {
+  const cuts = "crates/ardia-ui/src/content/page_cuts.rs";
+  const send = block(production(read(cuts)), /fn send\(([\s\S]*?)\n\}/, "page_cuts::send");
+  assert.match(send, /window\.on_next_frame\(/, "on Windows a page is a window above the app's own, so a hole cut before the overlay is on screen shows the blank card");
+  const callers = files("crates", (path) => path.endsWith(".rs")).filter((path) => /host\.page_slots\(/.test(production(read(path))));
+  assert.deepEqual(callers, [cuts], "send page holes through page_cuts, which waits for the overlay");
+});

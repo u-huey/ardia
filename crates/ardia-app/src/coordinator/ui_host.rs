@@ -263,6 +263,10 @@ impl UiHost for AppCoordinator {
         self.tracks_page_slots() && !self.engine_serves_page_views()
     }
 
+    fn cuts_pages_under_overlays(&self) -> bool {
+        crate::popup_host::needs_page_holes(self.backend())
+    }
+
     fn page_slots(
         &self,
         window: WindowId,
@@ -272,7 +276,7 @@ impl UiHost for AppCoordinator {
         if self.store.snapshot().window(window.as_str()).is_none() {
             return;
         }
-        let holes = if crate::popup_host::needs_page_holes(self.backend()) {
+        let holes = if self.cuts_pages_under_overlays() {
             holes
         } else {
             Vec::new()

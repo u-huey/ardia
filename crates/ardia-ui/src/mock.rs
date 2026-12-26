@@ -346,9 +346,15 @@ pub struct Staged {
 }
 
 #[derive(Default)]
+struct PageWindows {
+    never_attach: bool,
+    cut: bool,
+}
+
+#[derive(Default)]
 struct Recorded {
     tracks_page_slots: bool,
-    page_views_never_attach: bool,
+    page_windows: PageWindows,
     window_corner: Option<crate::host::WindowCorner>,
     window_sight: Sighting,
     window_sights_asked: usize,
@@ -524,7 +530,11 @@ impl MockUiHost {
     pub fn enable_viewless_page_slots(&self) {
         let mut recorded = self.recorded.lock();
         recorded.tracks_page_slots = true;
-        recorded.page_views_never_attach = true;
+        recorded.page_windows.never_attach = true;
+    }
+
+    pub fn cut_pages_under_overlays(&self) {
+        self.recorded.lock().page_windows.cut = true;
     }
 
     pub fn mounted_viewports(&self, window: &WindowId) -> Vec<TabId> {
@@ -1963,7 +1973,11 @@ impl UiHost for MockUiHost {
     }
 
     fn page_views_never_attach(&self) -> bool {
-        self.recorded.lock().page_views_never_attach
+        self.recorded.lock().page_windows.never_attach
+    }
+
+    fn cuts_pages_under_overlays(&self) -> bool {
+        self.recorded.lock().page_windows.cut
     }
 
     fn set_mounted_viewports(&self, window: WindowId, tabs: Vec<TabId>) {
